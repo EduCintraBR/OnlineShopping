@@ -1,10 +1,10 @@
-﻿namespace OnlineShopping.Pedidos.Infrastructure
+﻿namespace OnlineShopping.Pedidos.Domain.Aggregates
 {
-    public class EventRecord
+    public class StoredEvent
     {
         public Guid Id { get; set; }
         public Guid AggregateId { get; set; }
-        public string Type { get; set; }
+        public string EventType { get; set; }
         public string Data { get; set; }
         public DateTime CreatedAt { get; set; }
     }

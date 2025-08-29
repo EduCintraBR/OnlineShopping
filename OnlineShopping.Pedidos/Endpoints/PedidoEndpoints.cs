@@ -1,48 +1,52 @@
-﻿using Microsoft.EntityFrameworkCore;
-using OnlineShopping.Pedidos.Infrastructure;
-using OnlineShopping.Shared.Events;
-using OnlineShopping.Shared.Messaging;
-using System.Text.Json;
+﻿using MediatR;
+using OnlineShopping.Pedidos.API.DTOs;
+using OnlineShopping.Pedidos.Application.UseCases.Pedidos.Commands;
+using OnlineShopping.Pedidos.Application.UseCases.Pedidos.Queries;
+using OnlineShopping.Shared.Application.Common;
 
-namespace OnlineShopping.Pedidos.Endpoints
+namespace OnlineShopping.Pedidos.Api.Endpoints;
+
+public static class PedidosEndpoints
 {
-    public static class PedidoEndpoints
+    public static IEndpointRouteBuilder MapPedidoEndpoints(this IEndpointRouteBuilder app)
     {
-        public static void MapPedidoEndpoints(this IEndpointRouteBuilder app)
+        var group = app.MapGroup("/pedidos").WithTags("Pedidos").WithOpenApi();
+
+        // POST /pedidos -> Despacha o CreatePedidoCommand
+        group.MapPost("/", async (PedidoCreateDto dto, IMediator mediator) =>
         {
-            app.MapPost("/pedidos", async (Guid clienteId, decimal valorTotal, EventStoreDbContext db, RabbitMqService rabbit) =>
-            {
-                var pedidoId = Guid.NewGuid();
-                var evento = new PedidoCriado(pedidoId, clienteId, valorTotal);
+            // O endpoint agora é um mero despachante. A validação pode ser movida
+            // para um pipeline behavior do MediatR para ficar ainda mais limpo.
+            var command = new CreatePedidoCommand(dto.ClienteId, dto.ValorTotal);
 
-                // Salva evento no banco
-                var record = new EventRecord
-                {
-                    Id = Guid.NewGuid(),
-                    AggregateId = pedidoId,
-                    Type = nameof(PedidoCriado),
-                    Data = JsonSerializer.Serialize(evento),
-                    CreatedAt = DateTime.UtcNow
-                };
+            var result = await mediator.Send(command);
 
-                db.Events.Add(record);
-                await db.SaveChangesAsync();
+            return result.IsSuccess
+                ? Results.Created($"/pedidos/{result.Value}", result)
+                : Results.BadRequest(result); // Ajustar conforme o tipo de erro
+        })
+        .WithName("CriarPedido");
 
-                // Publica no RabbitMQ
-                rabbit.Publish(evento);
+        // GET / pedidos /{ id} -> Despacha a GetPedidoByIdQuery
+        group.MapGet("/{id:guid}", async (Guid id, IMediator mediator) =>
+        {
+            var query = new GetPedidoByIdQuery(id);
 
-                return Results.Ok(new { PedidoId = pedidoId, Status = "Criado" });
-            });
+            // O mediator.Send agora retorna um Result<PedidoDto?>
+            var result = await mediator.Send(query);
 
-            app.MapGet("/pedidos/{id}", async (Guid id, EventStoreDbContext db) =>
-            {
-                var eventos = await db.Events
-                    .Where(e => e.AggregateId == id)
-                    .OrderBy(e => e.CreatedAt)
-                    .ToListAsync();
+            return result.IsSuccess && result.Value is not null
+                ? Results.Ok(result)
+                : Results.NotFound(result);
+        })
+        .WithName("ObterPedidoPorId")
+        // Atualize os tipos de Produces para refletir o DTO
+        .Produces<Result<PedidoDto>>()
+        .Produces<Result<PedidoDto>>(StatusCodes.Status404NotFound);
 
-                return eventos.Count == 0 ? Results.NotFound() : Results.Ok(eventos);
-            });
-        }
+        // Outros endpoints (Pagar, Cancelar) seguiriam o mesmo padrão,
+        // criando seus próprios Comandos e Handlers.
+
+        return app;
     }
 }
